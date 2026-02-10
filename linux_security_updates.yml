@@ -1,0 +1,61 @@
+---
+- name: Aplicar actualizaciones de seguridad en Linux
+  hosts: linux_servers
+  gather_facts: true
+  serial: 1
+
+  vars:
+    reboot_timeout_seconds: 1800
+
+  tasks:
+    - name: Verificar conectividad SSH
+      ansible.builtin.ping:
+
+    - name: Aplicar parches de seguridad en RedHat/CentOS/Rocky/AlmaLinux
+      ansible.builtin.dnf:
+        name: "*"
+        state: latest
+        security: true
+        update_only: true
+      when: ansible_facts.os_family == "RedHat"
+      register: rhel_update_result
+
+    - name: Instalar unattended-upgrades en Debian/Ubuntu
+      ansible.builtin.apt:
+        name: unattended-upgrades
+        state: present
+        update_cache: true
+      when: ansible_facts.os_family == "Debian"
+
+    - name: Ejecutar actualizaciones de seguridad en Debian/Ubuntu
+      ansible.builtin.command: unattended-upgrade -d
+      when: ansible_facts.os_family == "Debian"
+      register: debian_update_result
+      changed_when: "'No packages found that can be upgraded unattended' not in debian_update_result.stdout"
+
+    - name: Verificar si Debian/Ubuntu requiere reinicio
+      ansible.builtin.stat:
+        path: /var/run/reboot-required
+      when: ansible_facts.os_family == "Debian"
+      register: debian_reboot_required
+
+    - name: Verificar si RedHat requiere reinicio
+      ansible.builtin.command: needs-restarting -r
+      when: ansible_facts.os_family == "RedHat"
+      register: rhel_reboot_check
+      failed_when: false
+      changed_when: false
+
+    - name: Reiniciar servidor Linux si es necesario
+      ansible.builtin.reboot:
+        reboot_timeout: "{{ reboot_timeout_seconds }}"
+      when: >-
+        (ansible_facts.os_family == "Debian" and (debian_reboot_required.stat.exists | default(false))) or
+        (ansible_facts.os_family == "RedHat" and (rhel_reboot_check.rc | default(0)) == 1)
+
+    - name: Mostrar resumen de ejecución
+      ansible.builtin.debug:
+        msg:
+          - "Sistema operativo: {{ ansible_facts.distribution }} {{ ansible_facts.distribution_version }}"
+          - "Actualizaciones RedHat aplicadas: {{ rhel_update_result.changed | default(false) }}"
+          - "Salida Debian unattended-upgrade disponible: {{ debian_update_result is defined }}"
