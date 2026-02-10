@@ -1,0 +1,39 @@
+---
+- name: Aplicar actualizaciones de seguridad en Windows Server
+  hosts: windows_servers
+  gather_facts: false
+  serial: 1
+
+  vars:
+    update_categories:
+      - SecurityUpdates
+      - CriticalUpdates
+      - UpdateRollups
+    max_update_retries: 3
+
+  tasks:
+    - name: Verificar conectividad WinRM
+      ansible.windows.win_ping:
+
+    - name: Instalar actualizaciones de seguridad (incluye reinicio si es necesario)
+      ansible.windows.win_updates:
+        category_names: "{{ update_categories }}"
+        state: installed
+        reboot: true
+      register: update_result
+      retries: "{{ max_update_retries }}"
+      delay: 120
+      until: update_result.failed_update_count | default(0) == 0
+
+    - name: Mostrar resumen de actualizaciones instaladas
+      ansible.builtin.debug:
+        msg:
+          - "Instaladas: {{ update_result.installed_update_count | default(0) }}"
+          - "Encontradas: {{ update_result.found_update_count | default(0) }}"
+          - "Fallidas: {{ update_result.failed_update_count | default(0) }}"
+          - "Reinicio requerido: {{ update_result.reboot_required | default(false) }}"
+
+    - name: Forzar reinicio final si sigue pendiente
+      ansible.windows.win_reboot:
+        reboot_timeout: 3600
+      when: update_result.reboot_required | default(false)
